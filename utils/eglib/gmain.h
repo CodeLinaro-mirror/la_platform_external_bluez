@@ -2,15 +2,18 @@
 #define __GMAIN_H
 
 #include <stdlib.h>
+#include <stdarg.h>
 #include <sys/poll.h>
 #include <sys/types.h>
 #include <netinet/in.h>
 #include <inttypes.h>
 
+#define G_GNUC_INTERNAL
+
 typedef char	gchar;
 typedef short	gshort;
 typedef long	glong;
-typedef int	gint;
+typedef int	    gint;
 typedef gint	gboolean;
 
 typedef unsigned char	guchar;
@@ -21,12 +24,21 @@ typedef unsigned int	guint;
 typedef uint8_t  guint8;
 typedef uint16_t guint16;
 typedef uint32_t guint32;
+typedef uint64_t guint64;
+
+typedef int8_t  gint8;
+typedef int16_t gint16;
+typedef int32_t gint32;
+typedef int64_t gint64;
 
 typedef float	gfloat;
 typedef double	gdouble;
 
-typedef void *		gpointer;
-typedef const void *	gconstpointer;
+typedef void       *gpointer;
+typedef const void *gconstpointer;
+
+typedef guint32 gunichar;
+typedef guint16 gunichar2;
 
 typedef size_t	gsize;
 typedef ssize_t	gssize;
@@ -36,6 +48,16 @@ typedef ssize_t	gssize;
 
 #define GINT_TO_POINTER(i)	((gpointer) (glong) (i))
 #define GUINT_TO_POINTER(u)	((gpointer) (gulong) (u))
+
+#define G_GUINT64_CONSTANT(val) (val##ULL)
+
+#define ISSPACE(c)		((c) == ' ' || (c) == '\f' || (c) == '\n' || \
+				         (c) == '\r' || (c) == '\t' || (c) == '\v')
+#define ISUPPER(c)		((c) >= 'A' && (c) <= 'Z')
+#define ISLOWER(c)		((c) >= 'a' && (c) <= 'z')
+#define ISALPHA(c)		(ISUPPER (c) || ISLOWER (c))
+#define	TOUPPER(c)		(ISLOWER (c) ? (c) - 'a' + 'A' : (c))
+#define	TOLOWER(c)		(ISUPPER (c) ? (c) - 'A' + 'a' : (c))
 
 #ifndef SSIZE_MAX
 #define SSIZE_MAX	INT_MAX
@@ -103,6 +125,21 @@ typedef enum {
 #undef CLAMP
 #define CLAMP(x, low, high) (((x) > (high)) ? (high) : (((x) < (low)) ? (low) : (x)))
 
+#define g_assert(expr)          do { (void) 0; } while (0)
+#define g_assert_not_reached()  do { (void) 0; } while (0)
+#define g_critical(expr)        do { (void) 0; } while (0)
+#define g_warning(expr, msg)    do { (void) 0; } while (0)
+
+#if !defined (G_VA_COPY)
+#  if defined (__GNUC__) && defined (__PPC__) && (defined (_CALL_SYSV) || defined (_WIN32))
+#    define G_VA_COPY(ap1, ap2)	  (*(ap1) = *(ap2))
+#  elif defined (G_VA_COPY_AS_ARRAY)
+#    define G_VA_COPY(ap1, ap2)	  g_memmove ((ap1), (ap2), sizeof (va_list))
+#  else /* va_list is a pointer */
+#    define G_VA_COPY(ap1, ap2)	  ((ap1) = (ap2))
+#  endif /* va_list is a pointer */
+#endif /* !G_VA_COPY */
+
 /* GError */
 
 typedef guint32 GQuark;
@@ -113,6 +150,19 @@ typedef struct {
 	gchar       *message;
 } GError;
 
+#define g_return_if_fail(expr) do { (void) 0;} while (0)
+#define g_return_val_if_fail(expr, val) \
+    do { \
+        if ((expr) == FALSE) { \
+            return val; \
+        } \
+    } while (0) 
+
+void g_propagate_error (GError **dest, GError *src);
+void g_prefix_error (GError **err, const gchar  *format,...);
+GError *g_error_new (GQuark domain, gint code, const gchar *format, ...);
+void g_set_error_literal (GError **err, GQuark domain, gint code,
+                         const gchar  *message);
 void g_set_error(GError **err, GQuark domain, gint code,
 			const gchar *format, ...);
 GError* g_error_new_literal(GQuark domain, gint code, const gchar *message);
@@ -196,8 +246,6 @@ typedef void (*GChildWatchFunc) (GPid pid, gint status, gpointer data);
 
 guint g_child_watch_add(GPid pid, GChildWatchFunc func, gpointer user_data);
 
-gboolean g_utf8_validate(const gchar *str, gssize max_len, const gchar **end);
-
 #define g_main_new(is_running)	g_main_loop_new(NULL, is_running);
 #define g_main_run(loop)	g_main_loop_run(loop)
 #define g_main_quit(loop)	g_main_loop_quit(loop)
@@ -242,21 +290,80 @@ GSList* g_slist_last(GSList *list);
 #define g_slist_next(l) ((l)->next)
 
 /* Memory allocation related */
-
+gboolean g_mem_is_system_malloc(void);
 gpointer g_malloc(gulong n_bytes);
 gpointer g_malloc0(gulong n_bytes);
 gpointer g_try_malloc(gulong n_bytes);
 gpointer g_try_malloc0(gulong n_bytes);
 gpointer g_realloc(gpointer mem, gulong n_bytes);
+void g_memmove(gpointer dest, gconstpointer src, gulong len);
 
 void g_free(gpointer mem);
 
+typedef enum {
+  G_ASCII_ALNUM  = 1 << 0,
+  G_ASCII_ALPHA  = 1 << 1,
+  G_ASCII_CNTRL  = 1 << 2,
+  G_ASCII_DIGIT  = 1 << 3,
+  G_ASCII_GRAPH  = 1 << 4,
+  G_ASCII_LOWER  = 1 << 5,
+  G_ASCII_PRINT  = 1 << 6,
+  G_ASCII_PUNCT  = 1 << 7,
+  G_ASCII_SPACE  = 1 << 8,
+  G_ASCII_UPPER  = 1 << 9,
+  G_ASCII_XDIGIT = 1 << 10
+} GAsciiType;
+
+const guint16 * const g_ascii_table;
+
+#define g_ascii_isalnum(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_ALNUM) != 0)
+
+#define g_ascii_isalpha(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_ALPHA) != 0)
+
+#define g_ascii_iscntrl(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_CNTRL) != 0)
+
+#define g_ascii_isdigit(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_DIGIT) != 0)
+
+#define g_ascii_isgraph(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_GRAPH) != 0)
+
+#define g_ascii_islower(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_LOWER) != 0)
+
+#define g_ascii_isprint(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_PRINT) != 0)
+
+#define g_ascii_ispunct(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_PUNCT) != 0)
+
+#define g_ascii_isspace(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_SPACE) != 0)
+
+#define g_ascii_isupper(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_UPPER) != 0)
+
+#define g_ascii_isxdigit(c) \
+  ((g_ascii_table[(guchar) (c)] & G_ASCII_XDIGIT) != 0)
+
 gchar *g_strdup(const gchar *str);
+gchar* g_strndup (const gchar *str, gsize n); 
 gchar* g_strdup_printf(const gchar *format, ...);
 gchar* g_strdelimit(gchar *string, const gchar *delimiters, gchar new_delim);
 gchar *g_strconcat(const gchar *string1, ...);
+gchar *g_strstr_len (const gchar *haystack, gssize haystack_len,
+	                 const gchar *needle);
+gchar *g_strrstr (const gchar *haystack, const gchar *needle);
+gchar *g_strrstr_len (const gchar *haystack, gssize haystack_len,
+	                  const gchar *needle);
 gsize g_strlcat(gchar *dest, const gchar *src, gsize dest_size);
 gchar **g_strsplit(const gchar *string, const gchar *delimiter, gint max_tokens);
+gint g_vasprintf (gchar **string, gchar const *format, va_list  args);
+gchar *g_strdup_vprintf (const gchar *format, va_list args);
+
 gchar *g_ascii_strup(const gchar *str, gssize len);
 gboolean g_str_equal(gconstpointer v1, gconstpointer v2);
 gboolean g_str_has_prefix(const gchar *str, const gchar *prefix);
@@ -320,74 +427,21 @@ typedef struct {
 	gsize allocated_len;
 } GString;
 
+#define _(String) (String)
+
+GString *g_string_insert_unichar (GString *string, gssize pos, gunichar wc);
+GString *g_string_append_unichar (GString *string, gunichar wc);
+GString *g_string_sized_new(gsize dfl_size);
+GString *g_string_append_len(GString *string, const gchar *val, gssize len);
+GString *g_string_append (GString *string, const gchar *val);
+GString *g_string_insert_c (GString *string, gssize pos, gchar c);
+GString *g_string_append_c (GString *string, gchar c);
 GString *g_string_new(const gchar *init);
-
+GString *g_string_new_len(const gchar *init, gssize len);
+GString *g_string_truncate (GString *string, gsize len);
 void g_string_append_printf(GString *string, const gchar *format, ...);
-
 gchar *g_string_free(GString *string, gboolean free_segment);
-
-/* GMarkup */
-
-typedef enum {
-	G_MARKUP_DO_NOT_USE_THIS_UNSUPPORTED_FLAG	= 1 << 0,
-	G_MARKUP_TREAT_CDATA_AS_TEXT			= 1 << 1
-} GMarkupParseFlags;
-
-typedef struct _GMarkupParseContext GMarkupParseContext;
-typedef struct _GMarkupParser GMarkupParser;
-
-struct _GMarkupParser {
-	/* Called for open tags <foo bar="baz"> */
-	void (*start_element) (GMarkupParseContext *context,
-			const gchar *element_name,
-			const gchar **attribute_names,
-			const gchar **attribute_values,
-			gpointer user_data,
-			GError **error);
-
-	/* Called for close tags </foo> */
-	void (*end_element) (GMarkupParseContext *context,
-			const gchar         *element_name,
-			gpointer             user_data,
-			GError             **error);
-
-	/* Called for character data */
-	/* text is not nul-terminated */
-	void (*text) (GMarkupParseContext *context,
-			const gchar *text,
-			gsize text_len,
-			gpointer user_data,
-			GError **error);
-
-	/* Called for strings that should be re-saved verbatim in this same
-	 * position, but are not otherwise interpretable.  At the moment
-	 * this includes comments and processing instructions.
-	 */
-	/* text is not nul-terminated. */
-	void (*passthrough) (GMarkupParseContext *context,
-			const gchar *passthrough_text,
-			gsize text_len,
-			gpointer user_data,
-			GError **error);
-
-	/* Called on error, including one set by other
-	 * methods in the vtable. The GError should not be freed.
-	 */
-	void (*error) (GMarkupParseContext *context,
-			GError *error,
-			gpointer user_data);
-};
-
-GMarkupParseContext *g_markup_parse_context_new(const GMarkupParser *parser,
-					GMarkupParseFlags flags,
-					gpointer user_data,
-					GDestroyNotify user_data_dnotify);
-
-gboolean g_markup_parse_context_parse(GMarkupParseContext *context,
-					const gchar *text, gssize text_len,
-					GError **error);
-
-void g_markup_parse_context_free(GMarkupParseContext *context);
+gint g_ascii_strcasecmp (const gchar *s1, const gchar *s2);
 
 /* GDir */
 

@@ -19,7 +19,29 @@
 #include <dirent.h>
 #include <signal.h>
 
-#include <gmain.h>
+#include <glib.h>
+
+static const guint16 ascii_table_data[256] = {
+  0x004, 0x004, 0x004, 0x004, 0x004, 0x004, 0x004, 0x004,
+  0x004, 0x104, 0x104, 0x004, 0x104, 0x104, 0x004, 0x004,
+  0x004, 0x004, 0x004, 0x004, 0x004, 0x004, 0x004, 0x004,
+  0x004, 0x004, 0x004, 0x004, 0x004, 0x004, 0x004, 0x004,
+  0x140, 0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x0d0,
+  0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x0d0,
+  0x459, 0x459, 0x459, 0x459, 0x459, 0x459, 0x459, 0x459,
+  0x459, 0x459, 0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x0d0,
+  0x0d0, 0x653, 0x653, 0x653, 0x653, 0x653, 0x653, 0x253,
+  0x253, 0x253, 0x253, 0x253, 0x253, 0x253, 0x253, 0x253,
+  0x253, 0x253, 0x253, 0x253, 0x253, 0x253, 0x253, 0x253,
+  0x253, 0x253, 0x253, 0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x0d0,
+  0x0d0, 0x473, 0x473, 0x473, 0x473, 0x473, 0x473, 0x073,
+  0x073, 0x073, 0x073, 0x073, 0x073, 0x073, 0x073, 0x073,
+  0x073, 0x073, 0x073, 0x073, 0x073, 0x073, 0x073, 0x073,
+  0x073, 0x073, 0x073, 0x0d0, 0x0d0, 0x0d0, 0x0d0, 0x004
+  /* the upper 128 are all zeroes */
+};
+
+const guint16 * const g_ascii_table = ascii_table_data;
 
 struct timeout {
 	guint id;
@@ -643,6 +665,35 @@ GError* g_error_new_literal(GQuark domain, gint code, const gchar *message)
 	return err;
 }
 
+static GError* g_error_new_valist (GQuark domain, gint code, const gchar *format,
+                                   va_list args)
+{
+  GError *error;
+  
+  error = g_new(GError, 1);
+  
+  error->domain = domain;
+  error->code = code;
+  error->message = g_strdup_vprintf (format, args);
+  
+  return error;
+}
+
+GError *g_error_new (GQuark domain, gint code, const gchar *format, ...)
+{
+  GError* error;
+  va_list args;
+
+  g_return_val_if_fail (format != NULL, NULL);
+  g_return_val_if_fail (domain != 0, NULL);
+
+  va_start (args, format);
+  error = g_error_new_valist (domain, code, format, args);
+  va_end (args);
+
+  return error;
+}
+
 void g_set_error(GError **err, GQuark domain, gint code,
 			const gchar *format, ...)
 {
@@ -661,10 +712,72 @@ void g_set_error(GError **err, GQuark domain, gint code,
 	*err = g_error_new_literal(domain, code, msg);
 }
 
+void
+g_set_error_literal (GError      **err,
+                     GQuark        domain,
+                     gint          code,
+                     const gchar  *message)
+{
+  GError *new;
+  
+  if (err == NULL)
+    return;
+
+  new = g_error_new_literal (domain, code, message);
+  if (*err == NULL)
+    *err = new;
+  else
+    g_warning (ERROR_OVERWRITTEN_WARNING, new->message);    
+}
+
 void g_error_free(GError *err)
 {
 	g_free(err->message);
 	g_free(err);
+}
+
+void g_propagate_error (GError **dest, GError *src)
+{
+    if (dest == NULL)
+    {
+        if (src)
+            g_error_free (src);
+        return;
+    }
+    else
+    {
+        *dest = src;
+    }
+}
+
+static void
+g_error_add_prefix (gchar       **string,
+                    const gchar  *format,
+                    va_list       ap)
+{
+  gchar *oldstring;
+  gchar *prefix;
+
+  prefix = g_strdup_vprintf (format, ap);
+  oldstring = *string;
+  *string = g_strconcat (prefix, oldstring, NULL);
+  g_free (oldstring);
+  g_free (prefix);
+}
+
+void
+g_prefix_error (GError      **err,
+                const gchar  *format,
+                ...)
+{
+  if (err && *err)
+    {
+      va_list ap;
+
+      va_start (ap, format);
+      g_error_add_prefix (&(*err)->message, format, ap);
+      va_end (ap);
+    }
 }
 
 /* Spawning related functions */
@@ -898,91 +1011,6 @@ gboolean g_source_remove(guint tag)
 
 	if (child_watch_remove(context, tag))
 		return TRUE;
-
-	return FALSE;
-}
-
-/* UTF-8 Validation: approximate copy/paste from glib2. */
-
-#define UNICODE_VALID(c)			\
-	((c) < 0x110000 &&			\
-	(((c) & 0xFFFFF800) != 0xD800) &&	\
-	((c) < 0xFDD0 || (c) > 0xFDEF) &&	\
-	((c) & 0xFFFE) != 0xFFFE)
-
-#define CONTINUATION_CHAR(c, val)				\
-	do {							\
-		if (((c) & 0xc0) != 0x80) /* 10xxxxxx */	\
-			goto failed;				\
-		(val) <<= 6;					\
-		(val) |= (c) & 0x3f;				\
-	} while (0)
-
-#define INCREMENT_AND_CHECK_MAX(p, i, max_len)					\
-	do {									\
-		(i)++;								\
-		if ((p)[(i)] == '\0' || ((max_len) >= 0 && (i) >= (max_len)))	\
-			goto failed;						\
-	} while (0)
-
-
-gboolean g_utf8_validate(const gchar *str, gssize max_len, const gchar **end)
-{
-	unsigned long val, min, i;
-	const unsigned char *p, *last;
-
-	min = val = 0;
-
-	for (p = (unsigned char *) str, i = 0; p[i]; i++) {
-		if (max_len >= 0 && i >= max_len)
-			break;
-
-		if (p[i] < 128)
-			continue;
-
-		last = &p[i];
-
-		if ((p[i] & 0xe0) == 0xc0) { /* 110xxxxx */
-			if ((p[i] & 0x1e) == 0)
-				goto failed;
-			INCREMENT_AND_CHECK_MAX(p, i, max_len);
-			if ((p[i] & 0xc0) != 0x80)
-				goto failed; /* 10xxxxxx */
-		} else {
-			if ((p[i] & 0xf0) == 0xe0) {
-				/* 1110xxxx */
-				min = (1 << 11);
-				val = p[i] & 0x0f;
-				goto two_remaining;
-			} else if ((p[i] & 0xf8) == 0xf0) {
-				/* 11110xxx */
-				min = (1 << 16);
-				val = p[i] & 0x07;
-			} else
-				goto failed;
-
-			INCREMENT_AND_CHECK_MAX(p, i, max_len);
-			CONTINUATION_CHAR(p[i], val);
-two_remaining:
-			INCREMENT_AND_CHECK_MAX(p, i, max_len);
-			CONTINUATION_CHAR(p[i], val);
-
-			INCREMENT_AND_CHECK_MAX(p, i, max_len);
-			CONTINUATION_CHAR(p[i], val);
-
-			if (val < min || !UNICODE_VALID(val))
-				goto failed;
-		}
-	}
-
-	if (end)
-		*end = (const gchar *) &p[i];
-
-	return TRUE;
-
-failed:
-	if (end)
-		*end = (const gchar *) last;
 
 	return FALSE;
 }
@@ -1266,6 +1294,13 @@ GSList* g_slist_delete_link(GSList *list, GSList *link)
 }
 
 /* Memory allocation functions */
+static gboolean vtable_set = FALSE;
+
+gboolean
+g_mem_is_system_malloc (void)
+{
+  return !vtable_set;
+}
 
 gpointer g_malloc(gulong n_bytes)
 {
@@ -1335,6 +1370,30 @@ void g_free(gpointer mem)
 		free(mem);
 }
 
+void 
+g_memmove (gpointer dest, gconstpointer src, gulong len)
+{
+    gchar* destptr = dest;
+    const gchar* srcptr = src;
+    if (src + len < dest || dest + len < src)
+    {
+        bcopy (src, dest, len);
+        return;
+    }
+    else if (dest <= src)
+    {
+        while (len--)
+        *(destptr++) = *(srcptr++);
+    }
+    else
+    {
+        destptr += len;
+        srcptr += len;
+        while (len--)
+            *(--destptr) = *(--srcptr);
+    }
+}
+
 gchar *g_strdup(const gchar *str)
 {
 	gchar *s;
@@ -1350,6 +1409,23 @@ gchar *g_strdup(const gchar *str)
 
 	return s;
 }
+
+gchar* g_strndup (const gchar *str, gsize n)    
+{
+    gchar *new_str;
+
+    if (str)
+    {
+        new_str = g_new (gchar, n + 1);
+        strncpy (new_str, str, n);
+        new_str[n] = '\0';
+    }
+    else
+        new_str = NULL;
+
+    return new_str;
+}
+
 
 gchar *g_strdup_printf(const gchar *format, ...)
 {
@@ -1409,6 +1485,122 @@ gchar *g_strconcat(const gchar *string1, ...)
 
 	return concat;
 }
+
+gchar *g_strstr_len (const gchar *haystack, gssize haystack_len,
+	                 const gchar *needle)
+{
+  g_return_val_if_fail (haystack != NULL, NULL);
+  g_return_val_if_fail (needle != NULL, NULL);
+
+  if (haystack_len < 0)
+    return strstr (haystack, needle);
+  else
+    {
+      const gchar *p = haystack;
+      gsize needle_len = strlen (needle);
+      const gchar *end;
+      gsize i;
+
+      if (needle_len == 0)
+	return (gchar *)haystack;
+
+      if (haystack_len < needle_len)
+	return NULL;
+      
+      end = haystack + haystack_len - needle_len;
+      
+      while (p <= end && *p)
+	{
+	  for (i = 0; i < needle_len; i++)
+	    if (p[i] != needle[i])
+	      goto next;
+	  
+	  return (gchar *)p;
+	  
+	next:
+	  p++;
+	}
+      
+      return NULL;
+    }
+}
+
+gchar *g_strrstr (const gchar *haystack, const gchar *needle)
+{
+  gsize i;
+  gsize needle_len;
+  gsize haystack_len;
+  const gchar *p;
+      
+  g_return_val_if_fail (haystack != NULL, NULL);
+  g_return_val_if_fail (needle != NULL, NULL);
+
+  needle_len = strlen (needle);
+  haystack_len = strlen (haystack);
+
+  if (needle_len == 0)
+    return (gchar *)haystack;
+
+  if (haystack_len < needle_len)
+    return NULL;
+  
+  p = haystack + haystack_len - needle_len;
+
+  while (p >= haystack)
+    {
+      for (i = 0; i < needle_len; i++)
+	if (p[i] != needle[i])
+	  goto next;
+      
+      return (gchar *)p;
+      
+    next:
+      p--;
+    }
+  
+  return NULL;
+}
+
+
+gchar *g_strrstr_len (const gchar *haystack, gssize haystack_len,
+	                  const gchar *needle)
+{
+  g_return_val_if_fail (haystack != NULL, NULL);
+  g_return_val_if_fail (needle != NULL, NULL);
+  
+  if (haystack_len < 0)
+    return g_strrstr (haystack, needle);
+  else
+    {
+      gsize needle_len = strlen (needle);
+      const gchar *haystack_max = haystack + haystack_len;
+      const gchar *p = haystack;
+      gsize i;
+
+      while (p < haystack_max && *p)
+	p++;
+
+      if (p < haystack + needle_len)
+	return NULL;
+	
+      p -= needle_len;
+
+      while (p >= haystack)
+	{
+	  for (i = 0; i < needle_len; i++)
+	    if (p[i] != needle[i])
+	      goto next;
+	  
+	  return (gchar *)p;
+	  
+	next:
+	  p--;
+	}
+
+      return NULL;
+    }
+}
+
 
 gsize g_strlcat(gchar *dest, const gchar *src, gsize dest_size)
 {
@@ -1486,6 +1678,40 @@ gchar **g_strsplit(const gchar *string, const gchar *delimiter, gint max_tokens)
 	g_slist_free(string_list);
 
 	return str_array;
+}
+
+gint 
+g_vasprintf (gchar      **string,
+	     gchar const *format,
+	     va_list      args)
+{
+    gint len;
+    g_return_val_if_fail (string != NULL, -1);
+
+    len = vasprintf (string, format, args);
+  
+    if (len < 0)
+        *string = NULL;
+    else if (!g_mem_is_system_malloc ()) 
+    {
+      /* vasprintf returns malloc-allocated memory */
+      gchar *string1 = g_strndup (*string, len);
+      free (*string);
+      *string = string1;
+    }
+
+    return len;
+}
+
+gchar*
+g_strdup_vprintf (const gchar *format,
+		  va_list      args)
+{
+  gchar *string = NULL;
+
+  g_vasprintf (&string, format, args);
+
+  return string;
 }
 
 gchar *g_ascii_strup(const gchar *str, gssize len)
@@ -1801,7 +2027,143 @@ static void g_string_maybe_expand(GString *string, gsize len)
 	string->str = g_realloc(string->str, string->allocated_len);
 }
 
-static GString *g_string_sized_new(gsize dfl_size)
+GString *g_string_insert_unichar (GString *string, gssize pos, gunichar wc)
+{
+  gint charlen, first, i;
+  gchar *dest;
+
+  g_return_val_if_fail (string != NULL, NULL);
+
+  /* Code copied from g_unichar_to_utf() */
+  if (wc < 0x80)
+    {
+      first = 0;
+      charlen = 1;
+    }
+  else if (wc < 0x800)
+    {
+      first = 0xc0;
+      charlen = 2;
+    }
+  else if (wc < 0x10000)
+    {
+      first = 0xe0;
+      charlen = 3;
+    }
+   else if (wc < 0x200000)
+    {
+      first = 0xf0;
+      charlen = 4;
+    }
+  else if (wc < 0x4000000)
+    {
+      first = 0xf8;
+      charlen = 5;
+    }
+  else
+    {
+      first = 0xfc;
+      charlen = 6;
+    }
+  /* End of copied code */
+
+  g_string_maybe_expand (string, charlen);
+
+  if (pos < 0)
+    pos = string->len;
+  else
+    g_return_val_if_fail (pos <= string->len, string);
+
+  /* If not just an append, move the old stuff */
+  if (pos < string->len)
+    g_memmove (string->str + pos + charlen, string->str + pos, string->len - 
+pos);
+
+  dest = string->str + pos;
+  /* Code copied from g_unichar_to_utf() */
+  for (i = charlen - 1; i > 0; --i)
+    {
+      dest[i] = (wc & 0x3f) | 0x80;
+      wc >>= 6;
+    }
+  dest[0] = wc | first;
+  /* End of copied code */
+  
+  string->len += charlen;
+
+  string->str[string->len] = 0;
+
+  return string;
+}
+
+GString *g_string_append_unichar (GString *string, gunichar wc)
+{  
+    g_return_val_if_fail (string != NULL, NULL);
+
+    return g_string_insert_unichar (string, -1, wc);
+}
+
+GString* g_string_insert_len (GString *string, gssize pos,    
+		                             const gchar *val, gssize len)    
+{
+    if (len < 0)
+        len = strlen (val);
+
+    if (pos < 0)
+        pos = string->len;
+    else
+
+    if (val >= string->str && val <= string->str + string->len)
+    {
+        gsize offset = val - string->str;
+        gsize precount = 0;
+
+        g_string_maybe_expand (string, len);
+        val = string->str + offset;
+        /* At this point, val is valid again.  */
+
+        /* Open up space where we are going to insert.  */
+        if (pos < string->len)
+            g_memmove (string->str + pos + len, string->str + pos, string->len - pos);
+
+        /* Move the source part before the gap, if any.  */
+        if (offset < pos)
+        {
+            precount = MIN (len, pos - offset);
+            memcpy (string->str + pos, val, precount);
+        }
+
+        /* Move the source part after the gap, if any.  */
+        if (len > precount)
+            memcpy (string->str + pos + precount,
+                val + /* Already moved: */ precount + /* Space opened up: */ len,
+                len - precount);
+    }
+    else
+    {
+        g_string_maybe_expand (string, len);
+
+        /* If we aren't appending at the end, move a hunk
+        * of the old string to the end, opening up space
+        */
+        if (pos < string->len)
+            g_memmove (string->str + pos + len, string->str + pos, string->len - pos);
+
+        /* insert the new string */
+        if (len == 1)
+            string->str[pos] = *val;
+        else
+            memcpy (string->str + pos, val, len);
+    }
+
+    string->len += len;
+
+    string->str[string->len] = 0;
+
+    return string;
+}
+
+GString *g_string_sized_new(gsize dfl_size)
 {
 	GString *string;
 
@@ -1813,7 +2175,25 @@ static GString *g_string_sized_new(gsize dfl_size)
 	return string;
 }
 
-static GString *g_string_append_len(GString *string, const gchar *val, gssize len)
+GString *g_string_truncate (GString *string, gsize len)    
+{
+    g_return_val_if_fail(string != NULL, NULL);
+
+    string->len = MIN (len, string->len);
+    string->str[string->len] = 0;
+
+    return string;
+}
+
+GString* g_string_append (GString *string, const gchar *val)
+{  
+    g_return_val_if_fail (string != NULL, NULL);
+    g_return_val_if_fail (val != NULL, string);
+
+    return g_string_insert_len (string, -1, val, -1);
+}
+
+GString *g_string_append_len(GString *string, const gchar *val, gssize len)
 {
 	g_string_maybe_expand(string, len);
 
@@ -1826,6 +2206,38 @@ static GString *g_string_append_len(GString *string, const gchar *val, gssize le
 	string->str[string->len] = '\0';
 
 	return string;
+}
+
+GString *g_string_insert_c (GString *string, gssize pos, gchar c)
+{
+  g_return_val_if_fail (string != NULL, NULL);
+
+  g_string_maybe_expand (string, 1);
+
+  if (pos < 0)
+    pos = string->len;
+  else
+    g_return_val_if_fail (pos <= string->len, string);
+  
+  /* If not just an append, move the old stuff */
+  if (pos < string->len)
+    g_memmove (string->str + pos + 1, string->str + pos, string->len - pos);
+
+  string->str[pos] = c;
+
+  string->len += 1;
+
+  string->str[string->len] = 0;
+
+  return string;
+}
+
+
+GString *g_string_append_c (GString *string, gchar c)
+{
+    g_return_val_if_fail (string != NULL, NULL);
+
+    return g_string_insert_c (string, -1, c);
 }
 
 GString *g_string_new(const gchar *init)
@@ -1842,6 +2254,25 @@ GString *g_string_new(const gchar *init)
 	g_string_append_len(string, init, len);
 
 	return string;
+}
+
+GString*
+g_string_new_len (const gchar *init,
+                  gssize       len)    
+{
+  GString *string;
+
+  if (len < 0)
+    return g_string_new (init);
+  else
+    {
+      string = g_string_sized_new (len);
+      
+      if (init)
+        g_string_append_len (string, init, len);
+      
+      return string;
+    }
 }
 
 void g_string_append_printf(GString *string, const gchar *format, ...)
@@ -1872,32 +2303,25 @@ gchar *g_string_free(GString *string, gboolean free_segment)
 	return segment;
 }
 
-/* GMarkup */
-
-struct _GMarkupParseContext {
-	char dummy;
-};
-
-GMarkupParseContext *g_markup_parse_context_new(const GMarkupParser *parser,
-					GMarkupParseFlags flags,
-					gpointer user_data,
-					GDestroyNotify user_data_dnotify)
+gint g_ascii_strcasecmp (const gchar *s1, const gchar *s2)
 {
-	return g_new0(GMarkupParseContext, 1);
+  gint c1, c2;
+
+  g_return_val_if_fail (s1 != NULL, 0);
+  g_return_val_if_fail (s2 != NULL, 0);
+
+  while (*s1 && *s2)
+    {
+      c1 = (gint)(guchar) TOLOWER (*s1);
+      c2 = (gint)(guchar) TOLOWER (*s2);
+      if (c1 != c2)
+	return (c1 - c2);
+      s1++; s2++;
+    }
+
+  return (((gint)(guchar) *s1) - ((gint)(guchar) *s2));
 }
 
-gboolean g_markup_parse_context_parse(GMarkupParseContext *context,
-					const gchar *text, gssize text_len,
-					GError **error)
-{
-	g_set_error(error, 0, 0, "Not implemented");
-	return FALSE;
-}
-
-void g_markup_parse_context_free(GMarkupParseContext *context)
-{
-	g_free(context);
-}
 
 static gchar *g_build_pathname_va(const gchar *first_element,
 						va_list args, gpointer *data)
@@ -1978,4 +2402,31 @@ void g_dir_close(GDir *dir)
 
 	closedir(dir->dirp);
 	g_free(dir);
+}
+
+GMarkupParseContext *
+g_markup_parse_context_new (const GMarkupParser *parser,
+                            GMarkupParseFlags    flags,
+                            gpointer             user_data,
+                            GDestroyNotify       user_data_dnotify)
+{
+    return g_markup_parse_context_new1(parser, flags, user_data, 
+                                       user_data_dnotify);
+}
+
+void
+g_markup_parse_context_free (GMarkupParseContext *context)
+{
+  g_markup_parse_context_free1(context);
+
+  return;
+}
+
+gboolean
+g_markup_parse_context_parse (GMarkupParseContext *context,
+                              const gchar         *text,
+                              gssize               text_len,
+                              GError             **error)
+{
+    return g_markup_parse_context_parse1(context, text, text_len, error);
 }
