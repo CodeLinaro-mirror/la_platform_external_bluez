@@ -30,6 +30,7 @@ LOCAL_C_INCLUDES:= \
 	$(call include-path-for, bluez-utils)/sdpd \
 	$(call include-path-for, bluez-utils)/eglib \
 	$(call include-path-for, bluez-utils)/gdbus \
+	$(call include-path-for, bluez-utils)/../libs/include \
 	$(call include-path-for, dbus)
 
 LOCAL_SHARED_LIBRARIES := \
@@ -60,6 +61,7 @@ LOCAL_CFLAGS:= -funroll-loops
 
 LOCAL_C_INCLUDES:= \
 	$(call include-path-for, bluez-utils)/sbc \
+    $(call include-path-for, bluez-utils)/../libs/include
 
 LOCAL_SHARED_LIBRARIES := \
 	libcutils
