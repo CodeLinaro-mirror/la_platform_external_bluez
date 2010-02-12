@@ -1349,7 +1349,7 @@ failed:
 	memset(&rej, 0, sizeof(rej));
 	rej.acp_seid = failed_seid;
 	rej.error = err;
-	return avdtp_send(session, transaction, AVDTP_MSG_TYPE_ACCEPT,
+	return avdtp_send(session, transaction, AVDTP_MSG_TYPE_REJECT,
 					AVDTP_START, &rej, sizeof(rej));
 }
 
