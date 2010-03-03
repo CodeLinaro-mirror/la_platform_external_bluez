@@ -4,6 +4,7 @@
  *
  *  Copyright (C) 2006-2007  Nokia Corporation
  *  Copyright (C) 2004-2008  Marcel Holtmann <marcel@holtmann.org>
+ *  Copyright (c) 2010, Code Aurora Forum. All rights reserved.
  *
  *
  *  This library is free software; you can redistribute it and/or
@@ -47,27 +48,24 @@
 #include "rtp.h"
 #include "liba2dp.h"
 
-#define LOG_NDEBUG 0
-#define LOG_TAG "A2DP"
-#include <utils/Log.h>
-
-#define ENABLE_DEBUG
-/* #define ENABLE_VERBOSE */
-/* #define ENABLE_TIMING */
-
 #define BUFFER_SIZE 2048
 
 #ifdef ENABLE_DEBUG
+#define LOG_NDDEBUG 0
 #define DBG LOGD
 #else
 #define DBG(fmt, arg...)
 #endif
 
 #ifdef ENABLE_VERBOSE
+#define LOG_NDEBUG 0
 #define VDBG LOGV
 #else
 #define VDBG(fmt, arg...)
 #endif
+
+#define LOG_TAG "A2DP"
+#include <utils/Log.h>
 
 #ifndef MIN
 # define MIN(x, y) ((x) < (y) ? (x) : (y))
@@ -624,8 +622,8 @@ static int avdtp_write(struct bluetooth_data *data)
 	int ret = 0;
 	struct rtp_header *header;
 	struct rtp_payload *payload;
- 	uint64_t now;
- 	long duration = data->frame_duration * data->frame_count;
+	uint64_t now;
+	long duration = data->frame_duration * data->frame_count;
 #ifdef ENABLE_TIMING
 	uint64_t begin, end, begin2, end2;
 	begin = get_microseconds();
@@ -652,30 +650,32 @@ static int avdtp_write(struct bluetooth_data *data)
 	end2 = get_microseconds();
 	print_time("poll", begin2, end2);
 #endif
-	if (ret == 1 && data->stream.revents == POLLOUT) {
-		long ahead = 0;
-		now = get_microseconds();
 
-		if (data->next_write) {
-			ahead = data->next_write - now;
+	long ahead = 0;
+	now = get_microseconds();
+
+	if (data->next_write) {
+		ahead = data->next_write - now;
 #ifdef ENABLE_TIMING
-			DBG("duration: %ld, ahead: %ld", duration, ahead);
+		DBG("duration: %ld, ahead: %ld", duration, ahead);
 #endif
-			if (ahead > 0) {
-				/* too fast, need to throttle */
-				usleep(ahead);
-			}
-		} else {
-			data->next_write = now;
+		if (ahead > 0) {
+			/* too fast, need to throttle */
+			usleep(ahead);
 		}
-		if (ahead <= -CATCH_UP_TIMEOUT * 1000) {
-			/* fallen too far behind, don't try to catch up */
-			VDBG("ahead < %d, reseting next_write timestamp", -CATCH_UP_TIMEOUT * 1000);
-			data->next_write = 0;
-		} else {
-			data->next_write += duration;
-		}
+	} else {
+		data->next_write = now;
+	}
 
+	if (ahead <= -CATCH_UP_TIMEOUT * 1000) {
+		/* fallen too far behind, don't try to catch up */
+		VDBG("ahead < %d, reseting next_write timestamp", -CATCH_UP_TIMEOUT * 1000);
+		data->next_write = 0;
+	} else {
+		data->next_write += duration;
+	}
+
+	if (ret == 1 && data->stream.revents == POLLOUT) {
 #ifdef ENABLE_TIMING
 		begin2 = get_microseconds();
 #endif
@@ -692,7 +692,6 @@ static int avdtp_write(struct bluetooth_data *data)
 		/* can happen during normal remote disconnect */
 		VDBG("poll() failed: %d (revents = %d, errno %s)",
 				ret, data->stream.revents, strerror(errno));
-		data->next_write = 0;
 	}
 
 	/* Reset buffer of data to send */
@@ -993,7 +992,7 @@ int a2dp_init(int rate, int channels, a2dpData* dataPtr)
 
 	*dataPtr = data;
 	return 0;
-   
+
 error:
 	bluetooth_close(data);
 	free(data);
